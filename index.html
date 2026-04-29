@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Deployment Ring Architecture — Office Web</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;800;900&family=Outfit:wght@300;400;500;600;700&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg: #060a10;
+      --surface: #0c1221;
+      --surface-hi: #111a2e;
+      --text: #e2e8f0;
+      --text-dim: #52637a;
+      --border: #182030;
+      --ff: #22d3ee;
+      --ff-dim: rgba(34,211,238,.07);
+      --ff-glow: rgba(34,211,238,.15);
+      --df: #f59e0b;
+      --df-dim: rgba(245,158,11,.07);
+      --df-glow: rgba(245,158,11,.15);
+      --prod: #10b981;
+      --prod-dim: rgba(16,185,129,.07);
+      --prod-glow: rgba(16,185,129,.15);
+      --sov: #a78bfa;
+      --sov-dim: rgba(167,139,250,.07);
+      --sov-glow: rgba(167,139,250,.15);
+      --ecs: #f43f5e;
+      --ecs-dim: rgba(244,63,94,.06);
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Outfit', sans-serif;
+      min-height: 100vh;
+    }
+
+    /* Noise texture */
+    body::after {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.025'/%3E%3C/svg%3E");
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    /* Subtle grid */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background:
+        linear-gradient(var(--border) 1px, transparent 1px),
+        linear-gradient(90deg, var(--border) 1px, transparent 1px);
+      background-size: 80px 80px;
+      opacity: .08;
+      pointer-events: none;
+    }
+
+    .page {
+      max-width: 940px;
+      margin: 0 auto;
+      padding: 56px 28px 80px;
+      position: relative;
+      z-index: 1;
+    }
+
+    /* ─── Header ─── */
+    header {
+      text-align: center;
+      margin-bottom: 72px;
+      opacity: 0;
+      animation: fadeUp .7s ease forwards;
+    }
+
+    .tag {
+      display: inline-block;
+      font-family: 'Fira Code', monospace;
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      border: 1px solid var(--border);
+      padding: 6px 18px;
+      border-radius: 6px;
+      margin-bottom: 22px;
+    }
+
+    h1 {
+      font-family: 'Unbounded', sans-serif;
+      font-weight: 900;
+      font-size: clamp(28px, 5.5vw, 54px);
+      letter-spacing: -2px;
+      line-height: 1.06;
+      background: linear-gradient(180deg, #f8fafc 0%, #64748b 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .subtitle {
+      font-size: 14px;
+      color: var(--text-dim);
+      margin-top: 14px;
+      font-weight: 300;
+      letter-spacing: .3px;
+    }
+
+    /* ─── Pipeline ─── */
+    .pipeline {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    /* ─── Origin ─── */
+    .origin {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-left: 30px;
+      margin-bottom: 4px;
+      opacity: 0;
+      animation: fadeUp .5s ease .15s forwards;
+    }
+
+    .origin-dot {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(226,232,240,.9) 25%, rgba(226,232,240,.08) 70%);
+      box-shadow: 0 0 24px rgba(226,232,240,.15);
+      flex-shrink: 0;
+    }
+
+    .origin-label {
+      font-family: 'Fira Code', monospace;
+      font-size: 10px;
+      color: var(--text-dim);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+
+    /* ─── Connector ─── */
+    .connector {
+      display: flex;
+      justify-content: flex-start;
+      padding-left: 36px;
+      height: 38px;
+      align-items: center;
+    }
+
+    .connector svg { opacity: .35; }
+
+    /* ─── Lanes ─── */
+    .lane {
+      display: grid;
+      grid-template-columns: 72px 1fr;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      position: relative;
+      opacity: 0;
+      animation: fadeUp .55s ease forwards;
+      transition: transform .25s ease, border-color .3s, box-shadow .3s;
+    }
+
+    .lane:hover {
+      transform: translateY(-3px);
+    }
+
+    /* Left indicator strip */
+    .lane-left {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .lane-left::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+    }
+
+    /* Color variants */
+    .lane.ff  { background: linear-gradient(100deg, var(--ff-dim) 0%, var(--surface) 35%); animation-delay: .25s; }
+    .lane.df  { background: linear-gradient(100deg, var(--df-dim) 0%, var(--surface) 35%); animation-delay: .4s; }
+    .lane.prod { background: linear-gradient(100deg, var(--prod-dim) 0%, var(--surface) 35%); animation-delay: .55s; }
+
+    .lane.ff  .lane-left::before { background: var(--ff);   box-shadow: 0 0 20px var(--ff-glow); }
+    .lane.df  .lane-left::before { background: var(--df);   box-shadow: 0 0 20px var(--df-glow); }
+    .lane.prod .lane-left::before { background: var(--prod); box-shadow: 0 0 20px var(--prod-glow); }
+
+    .lane.ff:hover  { border-color: var(--ff-glow);   box-shadow: 0 10px 40px rgba(34,211,238,.06); }
+    .lane.df:hover  { border-color: var(--df-glow);   box-shadow: 0 10px 40px rgba(245,158,11,.06); }
+    .lane.prod:hover { border-color: var(--prod-glow); box-shadow: 0 10px 40px rgba(16,185,129,.06); }
+
+    .lane-left .ring-tag {
+      font-family: 'Fira Code', monospace;
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      writing-mode: vertical-lr;
+      text-orientation: mixed;
+      transform: rotate(180deg);
+      opacity: .25;
+    }
+
+    .lane.ff  .ring-tag { color: var(--ff); }
+    .lane.df  .ring-tag { color: var(--df); }
+    .lane.prod .ring-tag { color: var(--prod); }
+
+    /* Lane body */
+    .lane-body {
+      padding: 26px 28px 26px 0;
+    }
+
+    .lane-header {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .lane-name {
+      font-family: 'Unbounded', sans-serif;
+      font-weight: 800;
+      font-size: 26px;
+      letter-spacing: -.5px;
+    }
+
+    .lane.ff  .lane-name { color: var(--ff); }
+    .lane.df  .lane-name { color: var(--df); }
+    .lane.prod .lane-name { color: var(--prod); }
+
+    .lane-type {
+      font-size: 12px;
+      color: var(--text-dim);
+      font-weight: 400;
+    }
+
+    /* Detail pills */
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 15px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,.015);
+      transition: background .2s;
+    }
+
+    .pill:hover { background: rgba(255,255,255,.04); }
+
+    .pill-label {
+      font-family: 'Fira Code', monospace;
+      font-size: 8px;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: var(--text-dim);
+    }
+
+    .pill-val {
+      font-family: 'Fira Code', monospace;
+      font-size: 11.5px;
+      color: var(--text);
+    }
+
+    /* ECS badge */
+    .ecs-row {
+      margin-top: 16px;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: 1px solid rgba(244,63,94,.2);
+      background: var(--ecs-dim);
+    }
+
+    .ecs-row svg { flex-shrink: 0; }
+
+    .ecs-info {
+      font-size: 11px;
+      color: var(--text-dim);
+      line-height: 1.55;
+    }
+
+    .ecs-info strong { color: var(--text); }
+    .ecs-info code {
+      font-family: 'Fira Code', monospace;
+      font-size: 10px;
+      background: rgba(255,255,255,.05);
+      padding: 1px 6px;
+      border-radius: 3px;
+    }
+
+    /* ─── Sovereign Section ─── */
+    .sov-section {
+      margin-top: 4px;
+      opacity: 0;
+      animation: fadeUp .55s ease .7s forwards;
+    }
+
+    .sov-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-left: 22px;
+      margin-bottom: 16px;
+    }
+
+    .sov-header-dot {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 2px solid var(--sov);
+      background: var(--sov-dim);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 16px rgba(167,139,250,.15);
+    }
+
+    .sov-header-title {
+      font-family: 'Unbounded', sans-serif;
+      font-weight: 700;
+      font-size: 18px;
+      color: var(--sov);
+      letter-spacing: -.3px;
+    }
+
+    .sov-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+
+    .sov-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      position: relative;
+      overflow: hidden;
+      transition: transform .25s, border-color .3s, background .3s, box-shadow .3s;
+    }
+
+    .sov-card::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 3px;
+      background: var(--sov);
+    }
+
+    .sov-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--sov-glow);
+      background: var(--surface-hi);
+      box-shadow: 0 8px 28px rgba(167,139,250,.06);
+    }
+
+    .sov-name {
+      font-family: 'Unbounded', sans-serif;
+      font-weight: 700;
+      font-size: 16px;
+      color: var(--sov);
+      margin-bottom: 2px;
+    }
+
+    .sov-full {
+      font-size: 10px;
+      color: var(--text-dim);
+      margin-bottom: 14px;
+      letter-spacing: .3px;
+    }
+
+    .sov-url {
+      font-family: 'Fira Code', monospace;
+      font-size: 10px;
+      color: var(--text);
+      word-break: break-all;
+      background: rgba(255,255,255,.03);
+      padding: 5px 9px;
+      border-radius: 5px;
+      display: inline-block;
+    }
+
+    /* ─── ECS Explainer ─── */
+    .ecs-section {
+      margin-top: 52px;
+      opacity: 0;
+      animation: fadeUp .55s ease .85s forwards;
+    }
+
+    .ecs-sec-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 14px;
+      padding-left: 22px;
+    }
+
+    .ecs-sec-dot {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 2px solid var(--ecs);
+      background: var(--ecs-dim);
+      box-shadow: 0 0 16px rgba(244,63,94,.12);
+    }
+
+    .ecs-sec-title {
+      font-family: 'Unbounded', sans-serif;
+      font-weight: 700;
+      font-size: 18px;
+      color: var(--ecs);
+      letter-spacing: -.3px;
+    }
+
+    .ecs-explain {
+      font-size: 13px;
+      color: var(--text-dim);
+      max-width: 740px;
+      line-height: 1.8;
+      padding-left: 62px;
+    }
+
+    .ecs-explain strong { color: var(--text); font-weight: 600; }
+
+    /* ─── Footer ─── */
+    footer {
+      margin-top: 64px;
+      text-align: center;
+      font-family: 'Fira Code', monospace;
+      font-size: 9px;
+      color: var(--text-dim);
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+      opacity: .4;
+    }
+
+    /* ─── Keyframes ─── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(16px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ─── Responsive ─── */
+    @media (max-width: 760px) {
+      .sov-grid { grid-template-columns: 1fr 1fr; }
+      .pills { flex-direction: column; }
+      .lane { grid-template-columns: 48px 1fr; }
+      .lane-name { font-size: 20px; }
+    }
+    @media (max-width: 480px) {
+      .sov-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div class="tag">Office Web &middot; App Home</div>
+      <h1>Deployment Ring<br>Architecture</h1>
+      <p class="subtitle">Progressive rollout from internal validation to global production</p>
+    </header>
+
+    <div class="pipeline">
+
+      <!-- Origin -->
+      <div class="origin">
+        <div class="origin-dot"></div>
+        <span class="origin-label">Source Build</span>
+      </div>
+
+      <!-- ▼ -->
+      <div class="connector">
+        <svg width="12" height="28" viewBox="0 0 12 28"><path d="M6 0v20M2 16l4 6 4-6" stroke="#e2e8f0" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+
+      <!-- ═══ FF ═══ -->
+      <div class="lane ff">
+        <div class="lane-left"><span class="ring-tag">RING FF</span></div>
+        <div class="lane-body">
+          <div class="lane-header">
+            <span class="lane-name">FF</span>
+            <span class="lane-type">Fastfood</span>
+          </div>
+          <div class="pills">
+            <div class="pill">
+              <span class="pill-label">Access</span>
+              <span class="pill-val">WebSharedMicrosoft</span>
+            </div>
+            <div class="pill">
+              <span class="pill-label">URL</span>
+              <span class="pill-val">word.cloud-dev.microsoft</span>
+            </div>
+            <div class="pill">
+              <span class="pill-label">Scope</span>
+              <span class="pill-val">Engineering team</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ▼ -->
+      <div class="connector">
+        <svg width="12" height="28" viewBox="0 0 12 28"><path d="M6 0v20M2 16l4 6 4-6" stroke="var(--ff)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".5"/></svg>
+      </div>
+
+      <!-- ═══ DF ═══ -->
+      <div class="lane df">
+        <div class="lane-left"><span class="ring-tag">RING DF</span></div>
+        <div class="lane-body">
+          <div class="lane-header">
+            <span class="lane-name">DF</span>
+            <span class="lane-type">Dogfood</span>
+          </div>
+          <div class="pills">
+            <div class="pill">
+              <span class="pill-label">Access</span>
+              <span class="pill-val">OPGMicrosoft</span>
+            </div>
+            <div class="pill">
+              <span class="pill-label">URL</span>
+              <span class="pill-val">df.word.cloud.microsoft</span>
+            </div>
+            <div class="pill">
+              <span class="pill-label">Scope</span>
+              <span class="pill-val">Microsoft internal</span>
+            </div>
+          </div>
+          <!-- ECS -->
+          <div class="ecs-row">
+            <svg width="30" height="30" viewBox="0 0 30 30">
+              <circle cx="15" cy="15" r="12.5" fill="none" stroke="var(--border)" stroke-width="1.2"/>
+              <path d="M15 2.5A12.5 12.5 0 0 0 15 27.5" fill="none" stroke="var(--df)" stroke-width="2.5" stroke-linecap="round"/>
+              <path d="M15 2.5A12.5 12.5 0 0 1 15 27.5" fill="none" stroke="var(--ecs)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="5 3.5"/>
+            </svg>
+            <span class="ecs-info">
+              <strong>ECS &middot; MSIT 50%</strong> &mdash;
+              50% <strong style="color:var(--df)">Control</strong> /
+              50% <strong style="color:var(--ecs)">Treatment</strong>
+              on <code>df.word.cloud.microsoft</code>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ▼ -->
+      <div class="connector">
+        <svg width="12" height="28" viewBox="0 0 12 28"><path d="M6 0v20M2 16l4 6 4-6" stroke="var(--df)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".5"/></svg>
+      </div>
+
+      <!-- ═══ PROD ═══ -->
+      <div class="lane prod">
+        <div class="lane-left"><span class="ring-tag">RING PROD</span></div>
+        <div class="lane-body">
+          <div class="lane-header">
+            <span class="lane-name">PROD</span>
+            <span class="lane-type">Production</span>
+          </div>
+          <div class="pills">
+            <div class="pill">
+              <span class="pill-label">Access</span>
+              <span class="pill-val">&mdash; (public)</span>
+            </div>
+            <div class="pill">
+              <span class="pill-label">URL</span>
+              <span class="pill-val">word.cloud.microsoft</span>
+            </div>
+            <div class="pill">
+              <span class="pill-label">Scope</span>
+              <span class="pill-val">All users worldwide</span>
+            </div>
+          </div>
+          <!-- ECS -->
+          <div class="ecs-row">
+            <svg width="30" height="30" viewBox="0 0 30 30">
+              <circle cx="15" cy="15" r="12.5" fill="none" stroke="var(--border)" stroke-width="1.2"/>
+              <path d="M15 2.5A12.5 12.5 0 0 0 15 27.5" fill="none" stroke="var(--prod)" stroke-width="2.5" stroke-linecap="round"/>
+              <path d="M15 2.5A12.5 12.5 0 0 1 15 27.5" fill="none" stroke="var(--ecs)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="5 3.5"/>
+            </svg>
+            <span class="ecs-info">
+              <strong>ECS &middot; MSIT 50%</strong> &mdash;
+              50% <strong style="color:var(--prod)">Control</strong> /
+              50% <strong style="color:var(--ecs)">Treatment</strong>
+              on <code>word.cloud.microsoft</code>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ▼ -->
+      <div class="connector">
+        <svg width="12" height="28" viewBox="0 0 12 28"><path d="M6 0v20M2 16l4 6 4-6" stroke="var(--prod)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".5"/></svg>
+      </div>
+
+      <!-- ═══ Sovereign Clouds ═══ -->
+      <div class="sov-section">
+        <div class="sov-header">
+          <div class="sov-header-dot">
+            <svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3" fill="var(--sov)"/></svg>
+          </div>
+          <span class="sov-header-title">Sovereign Clouds</span>
+        </div>
+        <div class="sov-grid">
+          <div class="sov-card">
+            <div class="sov-name">GCCH</div>
+            <div class="sov-full">Gov Community Cloud High</div>
+            <span class="sov-url">word.usgovcloud.microsoft</span>
+          </div>
+          <div class="sov-card">
+            <div class="sov-name">DoD</div>
+            <div class="sov-full">Department of Defense</div>
+            <span class="sov-url">word.usgovcloud.microsoft</span>
+          </div>
+          <div class="sov-card">
+            <div class="sov-name">Bleu</div>
+            <div class="sov-full">France Sovereign</div>
+            <span class="sov-url">word.sovcloud.fr</span>
+          </div>
+          <div class="sov-card">
+            <div class="sov-name">Delos</div>
+            <div class="sov-full">Germany Sovereign</div>
+            <span class="sov-url">word.sovcloud.de</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ECS Explainer -->
+    <section class="ecs-section">
+      <div class="ecs-sec-header">
+        <div class="ecs-sec-dot"></div>
+        <span class="ecs-sec-title">ECS Rings</span>
+      </div>
+      <p class="ecs-explain">
+        <strong>Experimentation &amp; Configuration Service</strong> splits traffic
+        within a deployment ring between <strong>Control</strong> and
+        <strong style="color:var(--ecs)">Treatment</strong> groups.
+        When set to <strong>MSIT 50%</strong>, half of Microsoft internal users
+        hitting that ring&rsquo;s URL receive the treatment experience while the
+        other half remain in control. Currently applicable to
+        <strong style="color:var(--df)">Ring DF</strong> and
+        <strong style="color:var(--prod)">Ring PROD</strong>.
+      </p>
+    </section>
+
+    <footer>Office Web Shared &middot; Homepages &middot; App Home</footer>
+  </div>
+</body>
+</html>
